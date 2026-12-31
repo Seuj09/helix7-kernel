@@ -24,7 +24,7 @@ jobs:
           scripts/config --file $O/.config -e LTO_NONE -d LTO_CLANG_THIN -d LTO_CLANG_FULL -d CFI -d CFI_CLANG -d DEBUG_INFO_BTF -e DEBUG_INFO_NONE
           make O=$O olddefconfig
       - name: Build
-        run: make -j"$(nproc)" O=$O Image modules sprd/ums9230-base.dtb sprd/ums9230-x6525-overlay.dtbo 2>&1 | tee build.log; exit ${PIPESTATUS[0]}
+        run: make -k -j"$(nproc)" O=$O Image modules sprd/ums9230-base.dtb sprd/ums9230-x6525-overlay.dtbo 2>&1 | tee build.log; exit ${PIPESTATUS[0]}
       - name: Errors
         if: failure()
         run: grep -nE 'error:|undefined!|undefined symbol|No rule' build.log | head -60
