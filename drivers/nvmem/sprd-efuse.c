@@ -5,6 +5,7 @@
 #include <linux/delay.h>
 #include <linux/hwspinlock.h>
 #include <linux/io.h>
+#include <linux/minmax.h>
 #include <linux/module.h>
 #include <linux/nvmem-provider.h>
 #include <linux/of.h>
@@ -69,10 +70,52 @@ struct sprd_efuse {
 	const struct sprd_efuse_variant_data *data;
 };
 
+static const struct sprd_efuse_variant_data qogirn6pro_data = {
+	.blk_nums = 51,
+	.blk_offset = 53,
+	.blk_double = true,
+};
+
 static const struct sprd_efuse_variant_data ums312_data = {
-	.blk_nums = SPRD_EFUSE_NORMAL_BLOCK_NUMS,
-	.blk_offset = SPRD_EFUSE_NORMAL_BLOCK_OFFSET,
+	.blk_nums = 24,
+	.blk_offset = 72,
 	.blk_double = false,
+};
+
+static const struct sprd_efuse_variant_data roc1_data = {
+	.blk_nums = 43,
+	.blk_offset = 37,
+	.blk_double = true,
+};
+
+static const struct sprd_efuse_variant_data sharkl3_data = {
+	.blk_nums = 11,
+	.blk_offset = 36,
+	.blk_double = true,
+};
+
+static const struct sprd_efuse_variant_data orca_data = {
+	.blk_nums = 45,
+	.blk_offset = 2,
+	.blk_double = true,
+};
+
+static const struct sprd_efuse_variant_data pike2_data = {
+	.blk_nums = 12,
+	.blk_offset = 36,
+	.blk_double = true,
+};
+
+static const struct sprd_efuse_variant_data qogirl6_data = {
+	.blk_nums = 24,
+	.blk_offset = 72,
+	.blk_double = false,
+};
+
+static const struct sprd_efuse_variant_data qogirn6lite_data = {
+	.blk_nums = 51,
+	.blk_offset = 53,
+	.blk_double = true,
 };
 
 /*
@@ -297,6 +340,7 @@ static int sprd_efuse_read(void *context, u32 offset, void *val, size_t bytes)
 	bool blk_double = efuse->data->blk_double;
 	u32 index = offset / SPRD_EFUSE_BLOCK_WIDTH + efuse->data->blk_offset;
 	u32 blk_offset = (offset % SPRD_EFUSE_BLOCK_WIDTH) * BITS_PER_BYTE;
+	u8 *buf = val;
 	u32 data;
 	int ret;
 
@@ -308,10 +352,32 @@ static int sprd_efuse_read(void *context, u32 offset, void *val, size_t bytes)
 	if (ret)
 		goto unlock;
 
-	ret = sprd_efuse_raw_read(efuse, index, &data, blk_double);
-	if (!ret) {
+	while (bytes) {
+		size_t avail = SPRD_EFUSE_BLOCK_WIDTH - blk_offset / BITS_PER_BYTE;
+		size_t count = min(bytes, avail);
+
+		blk_double = efuse->data->blk_double;
+		if (of_device_is_compatible(efuse->dev->of_node, "sprd,sharkl3-efuse") ||
+		    of_device_is_compatible(efuse->dev->of_node, "sprd,ums312-efuse") ||
+		    of_device_is_compatible(efuse->dev->of_node, "sprd,orca-efuse")) {
+			if (index == 95 || index == 94)
+				blk_double = false;
+		}
+
+		if (of_device_is_compatible(efuse->dev->of_node, "sprd,ums312-efuse") ||
+		    of_device_is_compatible(efuse->dev->of_node, "sprd,qogirl6-efuse"))
+			if (index == 36 || index == 37 || index == 45 || index == 46)
+				blk_double = true;
+
+		ret = sprd_efuse_raw_read(efuse, index++, &data, blk_double);
+		if (ret)
+			break;
+
 		data >>= blk_offset;
-		memcpy(val, &data, bytes);
+		memcpy(buf, &data, count);
+		buf += count;
+		bytes -= count;
+		blk_offset = 0;
 	}
 
 	clk_disable_unprepare(efuse->clk);
@@ -325,7 +391,8 @@ static int sprd_efuse_write(void *context, u32 offset, void *val, size_t bytes)
 {
 	struct sprd_efuse *efuse = context;
 	bool blk_double = efuse->data->blk_double;
-	bool lock;
+	u32 index = offset / SPRD_EFUSE_BLOCK_WIDTH;
+	bool lock = false;
 	int ret;
 
 	ret = sprd_efuse_lock(efuse);
@@ -335,21 +402,18 @@ static int sprd_efuse_write(void *context, u32 offset, void *val, size_t bytes)
 	ret = clk_prepare_enable(efuse->clk);
 	if (ret)
 		goto unlock;
-
 	/*
-	 * If the writing bytes are equal with the block width, which means the
-	 * whole block will be programmed. For this case, we should not allow
-	 * this block to be programmed again by locking this block.
-	 *
-	 * If the block was programmed partially, we should allow this block to
-	 * be programmed again.
+	 * efuse has two parts secure efuse block and public efuse block.
+	 * public eFuse starts is different according to projects.
 	 */
-	if (bytes < SPRD_EFUSE_BLOCK_WIDTH)
-		lock = false;
-	else
-		lock = true;
+	index += efuse->data->blk_offset;
 
-	ret = sprd_efuse_raw_prog(efuse, offset, blk_double, lock, val);
+	if (of_device_is_compatible(efuse->dev->of_node, "sprd,sharkl5-efuse") ||
+	    of_device_is_compatible(efuse->dev->of_node, "sprd,qogirl6-efuse"))
+		if (index == 36 || index == 37 || index == 45 || index == 46)
+			blk_double = true;
+
+	ret = sprd_efuse_raw_prog(efuse, index, blk_double, lock, val);
 
 	clk_disable_unprepare(efuse->clk);
 
@@ -424,6 +488,13 @@ static int sprd_efuse_probe(struct platform_device *pdev)
 
 static const struct of_device_id sprd_efuse_of_match[] = {
 	{ .compatible = "sprd,ums312-efuse", .data = &ums312_data },
+	{ .compatible = "sprd,sharkl3-efuse", .data = &sharkl3_data },
+	{ .compatible = "sprd,roc1-efuse", .data = &roc1_data },
+	{ .compatible = "sprd,orca-efuse", .data = &orca_data },
+	{ .compatible = "sprd,pike2-efuse", .data = &pike2_data },
+	{ .compatible = "sprd,qogirn6pro-efuse", .data = &qogirn6pro_data },
+	{ .compatible = "sprd,qogirl6-efuse", .data = &qogirl6_data },
+	{ .compatible = "sprd,qogirn6lite-efuse", .data = &qogirn6lite_data },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, sprd_efuse_of_match);
