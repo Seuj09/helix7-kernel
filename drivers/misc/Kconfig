@@ -614,4 +614,19 @@ source "drivers/misc/keba/Kconfig"
 source "drivers/misc/amd-sbi/Kconfig"
 source "drivers/misc/rp1/Kconfig"
 source "drivers/misc/issei/Kconfig"
+config SPRD_UID
+	tristate "Spreadtrum Uid Support"
+	depends on ARCH_SPRD || COMPILE_TEST
+	depends on HAS_IOMEM
+	help
+	  Provide a driver to get chip uid.
+	  UID based statistics exported to /sys/class/misc/sprd_uid/uid.
+
+config SPRD_SOCID
+	tristate "Spreadtrum soc id Support"
+	depends on ARCH_SPRD || COMPILE_TEST
+	help
+	  Provide a driver to get soc id.
+
+
 endmenu

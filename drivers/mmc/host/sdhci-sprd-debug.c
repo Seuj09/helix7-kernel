@@ -25,7 +25,6 @@
 #include <linux/mmc/sdio.h>
 #include <linux/uaccess.h>
 #include <linux/iopoll.h>
-#include <trace/hooks/mmc.h>
 
 #include "../core/bus.h"
 #include "../core/core.h"

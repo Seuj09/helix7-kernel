@@ -93,7 +93,7 @@ const struct sc27xx_poweroff_data *pdata;
  * system through PMIC.
  */
 #define RETRY_CNT_MAX (5)
-static void sc27xx_poweroff_shutdown(void)
+static void sc27xx_poweroff_shutdown(void *data)
 {
 #ifdef CONFIG_HOTPLUG_CPU
 	int cpu, retry_cnt, ret, primary = 0;
@@ -125,8 +125,12 @@ static void sc27xx_poweroff_shutdown(void)
 #endif
 }
 
-static struct syscore_ops poweroff_syscore_ops = {
+static const struct syscore_ops poweroff_syscore_ops = {
 	.shutdown = sc27xx_poweroff_shutdown,
+};
+
+static struct syscore poweroff_syscore = {
+	.ops = &poweroff_syscore_ops,
 };
 
 static void sc27xx_poweroff_do_poweroff(void)
@@ -208,7 +212,7 @@ static int sc27xx_poweroff_probe(struct platform_device *pdev)
 	} else {
 		dev_info(&pdev->dev, "kernel poweroff enable\n");
 		pm_power_off = sc27xx_poweroff_do_poweroff;
-		register_syscore_ops(&poweroff_syscore_ops);
+		register_syscore(&poweroff_syscore);
 	}
 	return 0;
 }

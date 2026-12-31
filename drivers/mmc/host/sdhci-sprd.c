@@ -22,7 +22,9 @@
 #include <linux/slab.h>
 #include <linux/regmap.h>
 #include <linux/mfd/syscon.h>
+#ifdef CONFIG_SPRD_MMC_LEGACY_VH
 #include <trace/hooks/mmc.h>
+#endif
 #include <linux/gpio/consumer.h>
 #include <linux/sched/clock.h>
 #include <linux/types.h>
@@ -42,7 +44,9 @@
 #include "sdhci-sprd-swcq.c"
 
 #include "cqhci.h"
+#ifdef CONFIG_SPRD_MMC_LEGACY_VH
 #include <trace/hooks/mmc.h>
+#endif
 
 #include "sdhci-sprd-powp.h"
 #include "sdhci-sprd-powp.c"
@@ -1668,7 +1672,7 @@ static u32 sdhci_sprd_cqe_irq(struct sdhci_host *host, u32 intmask)
 	if (!sdhci_cqe_irq(host, intmask, &cmd_error, &data_error))
 		return intmask;
 
-	cqhci_irq(host->mmc, intmask, cmd_error, data_error);
+	cqhci_irq(host->mmc, cmd_error, data_error);
 
 	return 0;
 }
@@ -2158,8 +2162,7 @@ struct cqhci_host *cqhci_pltfm_init(struct platform_device *pdev)
 	return ERR_PTR(-EINVAL);
 }
 
-irqreturn_t cqhci_irq(struct mmc_host *mmc, u32 intmask, int cmd_error,
-		      int data_error)
+irqreturn_t cqhci_irq(struct mmc_host *mmc, int cmd_error, int data_error)
 {
 	return IRQ_HANDLED;
 }
@@ -2240,7 +2243,9 @@ static irqreturn_t sdhci_sprd_cd_irqt(int irq, void *dev_id)
 		anomaly_sd_remove_flag = false;
 	}
 
+#ifdef CONFIG_SPRD_MMC_LEGACY_VH
 	trace_android_vh_mmc_gpio_cd_irqt(host);
+#endif
 
 	host->trigger_card_event = true;
 	mmc_detect_change(host, msecs_to_jiffies(ctx->cd_debounce_delay_ms));

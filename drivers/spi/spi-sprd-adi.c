@@ -675,7 +675,7 @@ static inline void spi_sprd_adi_reg_dump(int num, bool dump)
 	}
 }
 
-static int spi_sprd_adi_syscore_suspend(void)
+static int spi_sprd_adi_syscore_suspend(void *data)
 {
 	int d = ADI_DBG_GROUP0;
 
@@ -685,7 +685,7 @@ static int spi_sprd_adi_syscore_suspend(void)
 	return 0;
 }
 
-static void spi_sprd_adi_syscore_resume(void)
+static void spi_sprd_adi_syscore_resume(void *data)
 {
 	int d = ADI_DBG_GROUP1;
 	u32 value = 0;
@@ -712,9 +712,13 @@ static void spi_sprd_adi_syscore_resume(void)
 	mutex_unlock(sprd_sadi->lock);
 }
 
-static struct syscore_ops spi_sprd_adi_syscore_ops = {
+static const struct syscore_ops spi_sprd_adi_syscore_ops = {
 	.resume = spi_sprd_adi_syscore_resume,
 	.suspend = spi_sprd_adi_syscore_suspend
+};
+
+static struct syscore spi_sprd_adi_syscore = {
+	.ops = &spi_sprd_adi_syscore_ops,
 };
 
 static int sprd_adi_probe(struct platform_device *pdev)
@@ -831,7 +835,7 @@ static int sprd_adi_probe(struct platform_device *pdev)
 	}
 
 	sprd_sadi = sadi;
-	register_syscore_ops(&spi_sprd_adi_syscore_ops);
+	register_syscore(&spi_sprd_adi_syscore);
 	return 0;
 
 free_seq_buf:

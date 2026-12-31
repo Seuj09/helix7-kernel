@@ -23,7 +23,9 @@
 #include <linux/mmc/mmc.h>
 #include <linux/mmc/sd.h>
 #include <linux/uaccess.h>
+#ifdef CONFIG_SPRD_MMC_LEGACY_VH
 #include <trace/hooks/mmc.h>
+#endif
 
 #include "../core/core.h"
 #include "../core/mmc_ops.h"

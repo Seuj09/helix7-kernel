@@ -445,4 +445,8 @@ static inline bool mmc_ready_for_data(u32 status)
 
 #define mmc_driver_type_mask(n)		(1 << (n))
 
+/* Unisoc eMMC health report commands */
+#define MMC_SEND_MANUFACTURER_3  62
+#define MMC_SEND_MANUFACTURER_4  63
+
 #endif /* LINUX_MMC_MMC_H */

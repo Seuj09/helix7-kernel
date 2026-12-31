@@ -20,7 +20,9 @@
 #include <linux/proc_ns.h>
 #include <linux/fs.h>
 #include <linux/seq_file.h>
+#ifdef CONFIG_SPRD_MMC_LEGACY_VH
 #include <trace/hooks/mmc.h>
+#endif
 #define CREATE_TRACE_POINTS
 #include "trace_mmc_swcq.h"
 

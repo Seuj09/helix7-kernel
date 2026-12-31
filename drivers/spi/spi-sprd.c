@@ -1164,7 +1164,7 @@ static int sprd_spi_probe(struct platform_device *pdev)
 
 	ret = sprd_spi_property_find(pdev, sctlr);
 	if (ret)
-		goto free_controller;
+		return ret;
 
 	init_completion(&ss->xfer_completion);
 	platform_set_drvdata(pdev, sctlr);
