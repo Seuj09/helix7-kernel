@@ -1709,4 +1709,5 @@ static struct platform_driver sc27xx_typec_driver = {
 module_platform_driver(sc27xx_typec_driver);
 MODULE_DESCRIPTION("Spreadtrum SC27xx Type-C driver");
 MODULE_LICENSE("GPL v2");
+MODULE_IMPORT_NS("IIO_CONSUMER");
 

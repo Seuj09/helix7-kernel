@@ -293,7 +293,7 @@ static int __init sprd_ipc_init(void)
 {
 	smsg_init_wakeup();
 	smsg_init_channel2index();
-#if IS_ENABLED(CONFIG_UNISOC_SIPC)
+#if IS_ENABLED(CONFIG_SPRD_SYSDUMP)
 	sysdump_callback_register(smsg_senddie);
 #endif
 #if defined(CONFIG_DEBUG_FS)
@@ -314,7 +314,7 @@ static void __exit sprd_ipc_exit(void)
 	sbuf_destroy_debug();
 	sblock_destroy_debug();
 #endif
-#if IS_ENABLED(CONFIG_UNISOC_SIPC)
+#if IS_ENABLED(CONFIG_SPRD_SYSDUMP)
 	sysdump_callback_unregister();
 #endif
 	platform_driver_unregister(&sprd_ipc_driver);

@@ -1195,3 +1195,4 @@ module_exit(sprd_hsphy_driver_exit);
 
 MODULE_DESCRIPTION("UNISOC USB PHY driver");
 MODULE_LICENSE("GPL v2");
+MODULE_IMPORT_NS("IIO_CONSUMER");
