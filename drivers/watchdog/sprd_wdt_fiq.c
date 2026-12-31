@@ -373,7 +373,7 @@ int sprd_wdt_fiq_get_dev(struct watchdog_device **wdd)
 }
 EXPORT_SYMBOL(sprd_wdt_fiq_get_dev);
 
-int sprd_wdt_fiq_syscore_suspend(void)
+int sprd_wdt_fiq_syscore_suspend(void *data)
 {
 	if (!wdt_fiq)
 		return -ENODEV;
@@ -389,7 +389,7 @@ int sprd_wdt_fiq_syscore_suspend(void)
 }
 EXPORT_SYMBOL(sprd_wdt_fiq_syscore_suspend);
 
-void sprd_wdt_fiq_syscore_resume(void)
+void sprd_wdt_fiq_syscore_resume(void *data)
 {
 	int ret;
 
@@ -411,6 +411,10 @@ EXPORT_SYMBOL(sprd_wdt_fiq_syscore_resume);
 static struct syscore_ops sprd_wdt_fiq_syscore_ops = {
 	.resume = sprd_wdt_fiq_syscore_resume,
 	.suspend = sprd_wdt_fiq_syscore_suspend
+};
+
+static struct syscore sprd_wdt_fiq_syscore = {
+	.ops = &sprd_wdt_fiq_syscore_ops,
 };
 
 static const struct watchdog_ops sprd_wdt_fiq_ops = {
@@ -510,7 +514,7 @@ static int sprd_wdt_fiq_probe(struct platform_device *pdev)
 		goto free_seq_buf;
 	}
 
-	register_syscore_ops(&sprd_wdt_fiq_syscore_ops);
+	register_syscore(&sprd_wdt_fiq_syscore);
 	wdt_fiq = wdt;
 
 	platform_set_drvdata(pdev, wdt);

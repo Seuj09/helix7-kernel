@@ -1,0 +1,43 @@
+name: Build X6525 7.3 (phase 1, not for flashing)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    env:
+      ARCH: arm64
+      LLVM: "1"
+      O: out
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld llvm bc bison flex libssl-dev libelf-dev device-tree-compiler
+      - name: Configure
+        run: |
+          mkdir -p $O
+          scripts/kconfig/merge_config.sh -O $O -m -r arch/arm64/configs/gki_defconfig arch/arm64/configs/sprd_x6525_73.fragment
+          scripts/config --file $O/.config -e LTO_NONE -d LTO_CLANG_THIN -d LTO_CLANG_FULL -d CFI -d CFI_CLANG -d DEBUG_INFO_BTF -e DEBUG_INFO_NONE
+          make O=$O olddefconfig
+      - name: Build
+        run: make -j"$(nproc)" O=$O Image modules sprd/ums9230-base.dtb sprd/ums9230-x6525-overlay.dtbo 2>&1 | tee build.log; exit ${PIPESTATUS[0]}
+      - name: Errors
+        if: failure()
+        run: grep -nE 'error:|undefined!|undefined symbol|No rule' build.log | head -60
+      - name: Collect
+        if: always()
+        run: |
+          mkdir -p art
+          cp build.log $O/.config art/ 2>/dev/null || true
+          cp $O/arch/arm64/boot/Image $O/System.map $O/arch/arm64/boot/dts/sprd/*.dtb* art/ 2>/dev/null || true
+          find $O -name '*.ko' -exec cp -t art {} + 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: x6525-7.3
+          path: art
+          retention-days: 5

@@ -1,3 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0
 obj-$(CONFIG_DMABUF_HEAPS_SYSTEM)	+= system_heap.o
-obj-$(CONFIG_DMABUF_HEAPS_CMA)		+= cma_heap.o ion_ipc_trusty.o
+obj-$(CONFIG_DMABUF_HEAPS_CMA)		+= cma_heap.o
+ifneq ($(CONFIG_TRUSTY),)
+obj-$(CONFIG_DMABUF_HEAPS_CMA)		+= ion_ipc_trusty.o
+endif
