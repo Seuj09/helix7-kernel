@@ -6,6 +6,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     timeout-minutes: 340
     env:
       ARCH: arm64
@@ -28,16 +30,16 @@ jobs:
       - name: Errors
         if: failure()
         run: grep -nE 'error:|undefined!|undefined symbol|No rule' build.log | head -60
-      - name: Collect
-        if: always()
+      - name: Publish as a private pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p art
-          cp build.log $O/.config art/ 2>/dev/null || true
-          cp $O/arch/arm64/boot/Image $O/System.map $O/arch/arm64/boot/dts/sprd/*.dtb* art/ 2>/dev/null || true
-          find $O -name '*.ko' -exec cp -t art {} + 2>/dev/null || true
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: x6525-7.3
-          path: art
-          retention-days: 5
+          cp $O/.config art/config
+          cp build.log $O/System.map $O/arch/arm64/boot/Image art/
+          cp $O/arch/arm64/boot/dts/sprd/*.dtb* art/
+          find $O -name '*.ko' -exec cp -t art {} +
+          tar -czf x6525-7.3.tar.gz -C art .
+          gh release create "build-$GITHUB_RUN_NUMBER" x6525-7.3.tar.gz \
+            --target "$GITHUB_SHA" --prerelease --title "7.3 build $GITHUB_RUN_NUMBER" \
+            --notes "Untested. Do not flash."
