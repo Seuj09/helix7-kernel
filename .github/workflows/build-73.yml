@@ -1,45 +1,550 @@
-name: Build X6525 7.3 (phase 1, not for flashing)
+name: Build UMS9230 (X6525/X6528/X6528B/M5A) 7.3 GKI (Phase 1 AK3)
+
 on:
-  workflow_dispatch:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish_prerelease:
+        description: "Publish a GitHub pre-release with the AK3 zip"
+        required: false
+        default: true
+        type: boolean
+
 jobs:
   build:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-    timeout-minutes: 340
-    env:
-      ARCH: arm64
-      LLVM: "1"
-      O: out
+    timeout-minutes: 240
+
     steps:
-      - uses: actions/checkout@v4
-      - name: Tools
+      - name: Free runner disk space
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq clang lld llvm bc bison flex libssl-dev libelf-dev device-tree-compiler
-      - name: Configure
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Install host build dependencies
         run: |
-          mkdir -p $O
-          scripts/kconfig/merge_config.sh -O $O -m -r arch/arm64/configs/gki_defconfig arch/arm64/configs/sprd_x6525_73.fragment
-          scripts/config --file $O/.config -e LTO_NONE -d LTO_CLANG_THIN -d LTO_CLANG_FULL -d CFI -d CFI_CLANG -d DEBUG_INFO_BTF -e DEBUG_INFO_NONE
-          make O=$O olddefconfig
-      - name: Build
-        run: make -k -j"$(nproc)" O=$O Image modules sprd/ums9230-base.dtb sprd/ums9230-x6525-overlay.dtbo 2>&1 | tee build.log; exit ${PIPESTATUS[0]}
-      - name: Errors
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache clang cpio device-tree-compiler erofs-utils flex \
+            kmod libdw-dev libelf-dev libssl-dev lld llvm lz4 python3 rsync xz-utils zip zstd
+
+      - name: Checkout kernel tree (common)
+        uses: actions/checkout@v4
+        with:
+          path: common
+          fetch-depth: 1
+
+      - name: Restore ccache
+        id: cache-ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ccache
+          key: x6525-7.3-ccache-none-${{ github.sha }}
+          restore-keys: |
+            x6525-7.3-ccache-none-
+            x6525-7.3-ccache-
+
+      - name: Configure ccache
+        run: |
+          ccache -M 2G
+          ccache -o compression=true
+          ccache -z
+          ccache -s
+
+      - name: Download mkdtboimg.py
+        run: |
+          mkdir -p tools
+          curl -fSL --retry 5 --retry-delay 3 --retry-all-errors \
+            "https://android.googlesource.com/platform/system/libufdt/+archive/refs/heads/android13-release/utils/src.tar.gz" \
+            | tar -xz -C tools || \
+          curl -fSL --retry 5 --retry-delay 3 \
+            "https://raw.githubusercontent.com/LineageOS/android_system_libufdt/lineage-20.0/utils/src/mkdtboimg.py" \
+            -o tools/mkdtboimg.py
+          ls -la tools/mkdtboimg.py
+
+      - name: Configure kernel (gki_defconfig + sprd_x6525_73.fragment)
+        env:
+          ARCH: arm64
+          LLVM: "1"
+          LLVM_IAS: "1"
+          O: ${{ github.workspace }}/out
+        run: |
+          mkdir -p "$O"
+          cd "$GITHUB_WORKSPACE/common"
+          scripts/kconfig/merge_config.sh -O "$O" -m -r \
+            arch/arm64/configs/gki_defconfig \
+            arch/arm64/configs/sprd_x6525_73.fragment
+          scripts/config --file "$O/.config" \
+            -e LTO_NONE -d LTO_CLANG_THIN -d LTO_CLANG_FULL \
+            -d CFI -d CFI_CLANG -d SHADOW_CALL_STACK \
+            -d DEBUG_INFO_BTF -e DEBUG_INFO_NONE
+          make O="$O" ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="ccache clang" HOSTCC="ccache clang" LOCALVERSION="" olddefconfig
+
+      - name: Build DTBs, Image, and in-tree modules
+        env:
+          ARCH: arm64
+          LLVM: "1"
+          LLVM_IAS: "1"
+          O: ${{ github.workspace }}/out
+          KBUILD_BUILD_USER: Helix
+          KBUILD_BUILD_HOST: Tweaked
+        run: |
+          cd "$GITHUB_WORKSPACE/common"
+          MAKE_ARGS=(
+            "O=$O"
+            "ARCH=arm64"
+            "LLVM=1"
+            "LLVM_IAS=1"
+            "CC=ccache clang"
+            "HOSTCC=ccache clang"
+            "KCFLAGS=-D__ANDROID_COMMON_KERNEL__"
+            "DTC_FLAGS=-@"
+            "LOCALVERSION="
+          )
+          make "${MAKE_ARGS[@]}" -j"$(nproc)" \
+            sprd/ums9230-base.dtb \
+            sprd/ums9230-x6525-overlay.dtbo \
+            sprd/ums9230-x6528-overlay.dtbo \
+            sprd/ums9230-x6528b-overlay.dtbo \
+            sprd/ums9230-m5a-overlay.dtbo \
+            2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+          make "${MAKE_ARGS[@]}" -j"$(nproc)" Image modules 2>&1 | tee -a "$GITHUB_WORKSPACE/build.log"
+          KREL="$(make -s "${MAKE_ARGS[@]}" kernelrelease)"
+          echo "KREL=$KREL" >> "$GITHUB_ENV"
+          echo "Built kernel release: $KREL"
+          case "$KREL" in
+            *-dirty*|*+*) echo "ERROR: Unclean kernelrelease '$KREL'" >&2; exit 1 ;;
+          esac
+
+      - name: Show build errors on failure
         if: failure()
-        run: grep -nE 'error:|undefined!|undefined symbol|No rule' build.log | head -60
-      - name: Publish as a private pre-release
+        run: grep -nE 'error:|undefined!|undefined symbol|No rule' "$GITHUB_WORKSPACE/build.log" | head -60 || true
+
+      - name: Stage artifacts, DTB/DTBO images, module partitions & EROFS vendor_dlkm.img
+        env:
+          ROOT_DIR: ${{ github.workspace }}
+          KERNEL_DIR: ${{ github.workspace }}/common
+          OUT_DIR: ${{ github.workspace }}/out
+          DIST_DIR: ${{ github.workspace }}/dist
+          MKDTBOIMG: ${{ github.workspace }}/tools/mkdtboimg.py
+        run: |
+          mkdir -p "$DIST_DIR"/{boot,dtb,dtbo,vendor_dlkm,modules/all,modules/vendor_boot,modules/vendor_dlkm,logs}
+          cp -f "$GITHUB_WORKSPACE/build.log" "$DIST_DIR/logs/build.log"
+          cp -f "$OUT_DIR/.config" "$DIST_DIR/logs/config"
+          cp -f "$OUT_DIR/System.map" "$DIST_DIR/logs/System.map"
+          cp -v "$OUT_DIR/arch/arm64/boot/Image" "$DIST_DIR/boot/Image"
+          cp -v "$OUT_DIR/arch/arm64/boot/dts/sprd/ums9230-base.dtb" "$DIST_DIR/dtb/"
+          cp -v "$OUT_DIR/arch/arm64/boot/dts/sprd/ums9230-x6525-overlay.dtbo" "$DIST_DIR/dtbo/"
+          cp -v "$OUT_DIR/arch/arm64/boot/dts/sprd/ums9230-x6528-overlay.dtbo" "$DIST_DIR/dtbo/"
+          cp -v "$OUT_DIR/arch/arm64/boot/dts/sprd/ums9230-x6528b-overlay.dtbo" "$DIST_DIR/dtbo/"
+          cp -v "$OUT_DIR/arch/arm64/boot/dts/sprd/ums9230-m5a-overlay.dtbo" "$DIST_DIR/dtbo/"
+
+          # Wrap DTB + 21-slot multi-device DTBO image (exact 6.18 layout)
+          BASE_DTB="$DIST_DIR/dtb/ums9230-base.dtb"
+          DTBO_FILE="$DIST_DIR/dtbo/ums9230-x6525-overlay.dtbo"
+          DTBO_X6528="$DIST_DIR/dtbo/ums9230-x6528-overlay.dtbo"
+          DTBO_X6528B="$DIST_DIR/dtbo/ums9230-x6528b-overlay.dtbo"
+          DTBO_M5A="$DIST_DIR/dtbo/ums9230-m5a-overlay.dtbo"
+          python3 "$MKDTBOIMG" create "$DIST_DIR/dtb/dtb-vendor_boot.img" \
+            --page_size=2048 "$BASE_DTB" --id=0x0 --rev=0x0
+          python3 "$MKDTBOIMG" create "$DIST_DIR/dtbo/dtbo-single.img" \
+            --page_size=2048 "$DTBO_FILE" --id=0x00001900 --rev=0x0
+          MULTI_ARGS=()
+          for idx in $(seq 0 20); do
+            case "$idx" in
+              1|19)  MULTI_ARGS+=("$DTBO_X6528"  "--id=0x0"        "--rev=0x0") ;;
+              2|18)  MULTI_ARGS+=("$DTBO_X6528B" "--id=0x0"        "--rev=0x0") ;;
+              13|17) MULTI_ARGS+=("$DTBO_M5A"    "--id=0x00001100" "--rev=0x0") ;;
+              *)     MULTI_ARGS+=("$DTBO_FILE"   "--id=0x00001900" "--rev=0x0") ;;
+            esac
+          done
+          python3 "$MKDTBOIMG" create "$DIST_DIR/dtbo/dtbo-x6525-multi.img" \
+            --page_size=2048 "${MULTI_ARGS[@]}"
+
+          # Install, collect flat, and strip debug sections
+          STAGING_DIR="$OUT_DIR/modules_staging"
+          rm -rf "$STAGING_DIR"
+          make -C "$KERNEL_DIR" O="$OUT_DIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            INSTALL_MOD_PATH="$STAGING_DIR" INSTALL_MOD_STRIP=1 modules_install
+          find "$STAGING_DIR/lib/modules/$KREL" -name '*.ko' -exec cp -f {} "$DIST_DIR/modules/all/" \;
+          for ko in "$DIST_DIR/modules/all"/*.ko; do
+            [ -f "$ko" ] && llvm-strip --strip-debug "$ko" || true
+          done
+
+          # Drop hang-panic watchdogs and non-UMS9230 desktop/VM/WPAN/CAN/CoreSight/virtio modules
+          rm -f \
+            "$DIST_DIR/modules/all/native_hang_monitor.ko" \
+            "$DIST_DIR/modules/all/sprd_aphang.ko" \
+            "$DIST_DIR/modules/all/shutdown_detect.ko" \
+            "$DIST_DIR/modules/all/tipc.ko" \
+            "$DIST_DIR/modules/all/tipc_diag.ko" \
+            "$DIST_DIR/modules/all/thunderbolt.ko" \
+            "$DIST_DIR/modules/all/netfs.ko" \
+            "$DIST_DIR/modules/all/9pnet.ko" \
+            "$DIST_DIR/modules/all/9pnet_fd.ko" \
+            "$DIST_DIR/modules/all/ieee802154.ko" \
+            "$DIST_DIR/modules/all/mac802154.ko" \
+            "$DIST_DIR/modules/all/ieee802154_socket.ko" \
+            "$DIST_DIR/modules/all/ieee802154_6lowpan.ko" \
+            "$DIST_DIR/modules/all/6lowpan.ko" \
+            "$DIST_DIR/modules/all/nhc_udp.ko" \
+            "$DIST_DIR/modules/all/nhc_mobility.ko" \
+            "$DIST_DIR/modules/all/nhc_fragment.ko" \
+            "$DIST_DIR/modules/all/nhc_routing.ko" \
+            "$DIST_DIR/modules/all/nhc_dest.ko" \
+            "$DIST_DIR/modules/all/nhc_ipv6.ko" \
+            "$DIST_DIR/modules/all/nhc_hop.ko" \
+            "$DIST_DIR/modules/all/coresight.ko" \
+            "$DIST_DIR/modules/all/coresight-etm4x.ko" \
+            "$DIST_DIR/modules/all/coresight-trbe.ko" \
+            "$DIST_DIR/modules/all/coresight-replicator.ko" \
+            "$DIST_DIR/modules/all/coresight-funnel.ko" \
+            "$DIST_DIR/modules/all/nfc.ko" \
+            "$DIST_DIR/modules/all/macsec.ko" \
+            "$DIST_DIR/modules/all/can.ko" \
+            "$DIST_DIR/modules/all/can-dev.ko" \
+            "$DIST_DIR/modules/all/can-bcm.ko" \
+            "$DIST_DIR/modules/all/can-raw.ko" \
+            "$DIST_DIR/modules/all/can-gw.ko" \
+            "$DIST_DIR/modules/all/slcan.ko" \
+            "$DIST_DIR/modules/all/vcan.ko" \
+            "$DIST_DIR/modules/all/virtio_pci.ko" \
+            "$DIST_DIR/modules/all/virtio_console.ko" \
+            "$DIST_DIR/modules/all/virtio_blk.ko" \
+            "$DIST_DIR/modules/all/virtio_balloon.ko" \
+            "$DIST_DIR/modules/all/vmw_vsock_virtio_transport.ko" \
+            "$DIST_DIR/modules/all/virtio_pci_modern_dev.ko" \
+            "$DIST_DIR/modules/all/virtio_pci_legacy_dev.ko" \
+            "$DIST_DIR/modules/all/vcpu_stall_detector.ko" \
+            "$DIST_DIR/modules/all/wwan.ko" \
+            "$DIST_DIR/modules/all/dwc_pcie_pmu.ko" \
+            "$DIST_DIR/modules/all/open-dice.ko" \
+            "$DIST_DIR/modules/all/gnss.ko" \
+            "$DIST_DIR/modules/all/cctrng.ko"
+
+          # Partition into vendor_boot (transitive closure) & vendor_dlkm, topo-sort, depmod, and verify
+          python3 - <<'PYEOF'
+          import collections, os, re, shutil, struct, subprocess
+
+          dist = os.environ["DIST_DIR"]
+          out_dir = os.environ["OUT_DIR"]
+          krel = os.environ["KREL"]
+          all_dir = f"{dist}/modules/all"
+          vb_dir = f"{dist}/modules/vendor_boot"
+          vd_dir = f"{dist}/modules/vendor_dlkm"
+
+          img_bytes = open(f"{dist}/boot/Image", "rb").read()
+          assert struct.unpack("<I", img_bytes[56:60])[0] == 0x644d5241, "Bad ARM64 Image magic!"
+          m_ver = re.search(rb"Linux version ([^\x00\n]+)", img_bytes)
+          assert m_ver, "Missing Linux version banner!"
+          banner = m_ver.group(1).decode("ascii", "ignore")
+          assert banner.startswith(f"{krel} "), f"Banner mismatch: {banner!r} vs {krel!r}"
+
+          # Verify all 4 DTBOs merge cleanly onto base DTB
+          def parse_fdt_node(data, node_name):
+              m, _, off_s, off_str, _, _, _, _, _, sz_s = struct.unpack(">10I", data[:40])
+              assert m == 0xd00dfeed
+              pos, end, stack, props = off_s, off_s + sz_s, [], {}
+              while pos < end:
+                  tok = struct.unpack(">I", data[pos:pos+4])[0]; pos += 4
+                  if tok == 1:
+                      z = data.index(b"\x00", pos); stack.append(data[pos:z].decode("ascii", "ignore")); pos = (z + 4) & ~3
+                  elif tok == 2:
+                      if stack: stack.pop()
+                  elif tok == 3:
+                      plen, noff = struct.unpack(">II", data[pos:pos+8]); pos += 8
+                      pval = data[pos:pos+plen]; pos = (pos + plen + 3) & ~3
+                      nz = data.index(b"\x00", off_str + noff)
+                      pname = data[off_str + noff:nz].decode("ascii", "ignore")
+                      if stack and stack[-1] == node_name: props[pname] = pval
+                  elif tok == 9: break
+              return props
+
+          base_dtb = f"{dist}/dtb/ums9230-base.dtb"
+          base_syms = parse_fdt_node(open(base_dtb, "rb").read(), "__symbols__")
+          assert base_syms, "ums9230-base.dtb missing __symbols__"
+          for ovl_name in (
+              "ums9230-x6525-overlay.dtbo",
+              "ums9230-x6528-overlay.dtbo",
+              "ums9230-x6528b-overlay.dtbo",
+              "ums9230-m5a-overlay.dtbo",
+          ):
+              ovl_path = f"{dist}/dtbo/{ovl_name}"
+              fixups = parse_fdt_node(open(ovl_path, "rb").read(), "__fixups__")
+              missing_fx = sorted(set(fixups) - set(base_syms))
+              assert not missing_fx, f"{ovl_name} missing __fixups__: {missing_fx}"
+              subprocess.run(["fdtoverlay", "-i", base_dtb, "-o", f"{out_dir}/merged_{ovl_name}.dtb", ovl_path], check=True)
+              print(f"  fdtoverlay PASS: {ovl_name} ({len(fixups)} fixups)")
+
+          # Verify 21-slot DTBO table
+          dtbo_multi = open(f"{dist}/dtbo/dtbo-x6525-multi.img", "rb").read()
+          m, _, _, esz, ecnt, eoff, pgsz, ver = struct.unpack(">8I", dtbo_multi[:32])
+          assert m == 0xd7b7ab1e and ecnt == 21 and pgsz == 2048 and ver == 0
+
+          all_mods = sorted(f for f in os.listdir(all_dir) if f.endswith(".ko"))
+          assert all_mods, "No .ko modules found!"
+          name_to_file = {f[:-3].replace("-", "_"): f for f in all_mods}
+          mod_deps = {}
+          vermagics = set()
+          for f in all_mods:
+              out = subprocess.check_output(["modinfo", f"{all_dir}/{f}"], text=True, stderr=subprocess.DEVNULL)
+              deps, vm = [], None
+              for line in out.splitlines():
+                  if line.startswith("vermagic:"):
+                      vm = line.split(":", 1)[1].strip()
+                  elif line.startswith("depends:"):
+                      raw = line.split(":", 1)[1].strip()
+                      if raw:
+                          deps = [d.strip() for d in raw.split(",") if d.strip()]
+              mod_deps[f] = deps
+              vermagics.add(vm)
+
+          assert len(vermagics) == 1, f"Multiple vermagics: {vermagics}"
+          vm_str = next(iter(vermagics)) or ""
+          assert vm_str.startswith(f"{krel} "), f"Unexpected vermagic: {vm_str!r}"
+
+          vb_seeds = [
+              "sysdump", "unisoc_mm_emem", "unisoc_mm_reclaim",
+              "sprd_wdt_fiq", "sprd_sip_svc", "sprd_systimer", "sprd_time_sync", "sprd_time_sync_cp",
+              "clk-sprd", "ums9230-clk", "sprd_trng",
+              "spi-sprd-adi", "sprd-pmic-spi", "sprd-sc27xx-spi", "rtc-sc27xx",
+              "sc2730-regulator", "sprd_soc_id", "rpmb", "sprd_hwspinlock",
+              "nvmem-sc27xx-efuse", "nvmem_sprd_cache_efuse", "nvmem_sprd_efuse",
+              "i2c-sprd", "i2c-sprd-hw", "i2c-sprd-hw-v2",
+              "sprd-cpufreq-v2", "sprd-cpufreq-public", "sprd_7sreset", "sprd_uid",
+              "trusty", "trusty-pm", "trusty-log", "trusty-irq", "trusty-ipc", "trusty-virtio", "sprd_shm",
+              "gpio-eic-sprd", "gpio-sprd", "gpio-pmic-eic-sprd",
+              "mmc_hsq", "mmc_swcq", "sdhci-sprd", "ufs_sprd", "ufs-sprd",
+              "sprd_pmic_syscon", "sprd_pmic_wdt", "sprd_pdbg", "sprd_power_manager",
+              "unisoc-mailbox", "sprd-sipc-virt-bus", "sipc-core", "spipe", "spool", "sipx", "seth",
+              "sprd_modem_loader", "usb_f_vser", "sprd_iq", "slog_bridge", "sbuf_bridge", "sblock_bridge",
+              "pinctrl-sprd", "pinctrl-sprd-qogirl6", "spi-sprd", "pwm-sprd",
+              "sc27xx_adc", "thermal-generic-adc", "sc27xx-poweroff", "sc27xx-vibra",
+              "extcon-usb-gpio", "sprd_usbpinmux", "sprd-bc1p2", "phy-sprd-commonphy", "phy-sprd-qogirl6",
+              "sprd_tcpm", "sc27xx_typec", "sc27xx_pd", "musb_hdrc", "musb_sprd",
+              "sprd-dma", "unisoc-iommu", "ion_ipc_trusty", "sprd-dmabuf", "cma_heap", "system_heap",
+              "apsys-dvfs", "sprd-gsp", "sprd-drm",
+              "omnivision_tcm-modules", "novatek_nt36528_spi_ts", "focaltech_touch-modules", "chipone_icnl9916",
+              "sprd_battery_info", "sc27xx_fuel_gauge", "aw32257_charger", "sc76930_charger",
+              "bq2560x-charger", "eta6937-charger", "sc27xx_fast_charger", "sprd-charger-manager",
+              "zsmalloc", "zram",
+          ]
+
+          vb_set, seed_order = set(), []
+          for pat in vb_seeds:
+              f = name_to_file.get(pat.replace("-", "_"))
+              if f and f not in vb_set:
+                  vb_set.add(f)
+                  seed_order.append(f)
+
+          changed = True
+          while changed:
+              changed = False
+              for f in list(vb_set):
+                  for dep in mod_deps[f]:
+                      df = name_to_file.get(dep.replace("-", "_"))
+                      assert df is not None, f"CRITICAL: {f} depends on missing {dep}!"
+                      if df not in vb_set:
+                          vb_set.add(df)
+                          seed_order.append(df)
+                          changed = True
+
+          vd_set = set(all_mods) - vb_set
+          for f in sorted(vb_set):
+              shutil.copy2(f"{all_dir}/{f}", f"{vb_dir}/{f}")
+          for f in sorted(vd_set):
+              shutil.copy2(f"{all_dir}/{f}", f"{vd_dir}/{f}")
+
+          def topo_sort(mods, preloaded=set(), pref_order=None):
+              mods = set(mods)
+              pref_idx = {m: i for i, m in enumerate(pref_order or [])}
+              indeg = {m: 0 for m in mods}
+              adj = collections.defaultdict(list)
+              for m in mods:
+                  for dep in mod_deps[m]:
+                      df = name_to_file.get(dep.replace("-", "_"))
+                      assert df is not None, f"Missing dep {dep} for {m}"
+                      if df in preloaded:
+                          continue
+                      assert df in mods, f"Cross-partition dep violation: {m} needs {df}"
+                      adj[df].append(m)
+                      indeg[m] += 1
+              ready = sorted([m for m, d in indeg.items() if d == 0], key=lambda x: (pref_idx.get(x, 10**6), x))
+              res = []
+              while ready:
+                  cur = ready.pop(0)
+                  res.append(cur)
+                  for nxt in adj[cur]:
+                      indeg[nxt] -= 1
+                      if indeg[nxt] == 0:
+                          ready.append(nxt)
+                          ready.sort(key=lambda x: (pref_idx.get(x, 10**6), x))
+              assert len(res) == len(mods), f"Cycle: {sorted(mods - set(res))}"
+              return res
+
+          vb_load = topo_sort(vb_set, set(), seed_order)
+          vd_load = topo_sort(vd_set, vb_set)
+
+          def closed_subset(seeds, pool):
+              s = {name_to_file[p.replace("-", "_")] for p in seeds if name_to_file.get(p.replace("-", "_")) in pool}
+              ch = True
+              while ch:
+                  ch = False
+                  for m in list(s):
+                      for dep in mod_deps[m]:
+                          df = name_to_file.get(dep.replace("-", "_"))
+                          if df in pool and df not in s:
+                              s.add(df); ch = True
+              return topo_sort(s, vb_set)
+
+          charger_load = closed_subset(["leds-sc27xx-bltc", "ledtrig-pattern", "sc27xx_tsensor_thermal", "sprd_thermal"], vd_set)
+          cali_load = closed_subset(["leds-sc27xx-bltc", "sc27xx_tsensor_thermal", "sprd_thermal"], vd_set)
+
+          for p, items in (
+              (f"{vb_dir}/modules.load", vb_load),
+              (f"{vb_dir}/modules.load.recovery", vb_load),
+              (f"{vd_dir}/modules.load", vd_load),
+              (f"{vd_dir}/modules.load.charger", charger_load),
+              (f"{vd_dir}/modules.load.cali", cali_load),
+          ):
+              with open(p, "w") as fp:
+                  for it in items:
+                      fp.write(it + "\n")
+
+          with open(f"{vd_dir}/init.insmod.cfg", "w") as fp:
+              fp.write("modprobe|*\nsetprop|vendor.all.modules.ready\n")
+
+          def write_depmod_meta(target_dir, prefix, pool, preloaded=set()):
+              order = topo_sort(pool, preloaded)
+              pos_map = {m: i for i, m in enumerate(order)}
+              with open(f"{target_dir}/modules.dep", "w") as fp:
+                  for m in sorted(pool):
+                      seen, stack = set(), list(mod_deps[m])
+                      while stack:
+                          d = stack.pop()
+                          df = name_to_file.get(d.replace("-", "_"))
+                          if df and df in pool and df not in seen:
+                              seen.add(df); stack.extend(mod_deps[df])
+                      od = sorted(seen, key=lambda x: -pos_map[x])
+                      fp.write(f"{prefix}/{m}: {' '.join(prefix + '/' + d for d in od)}\n" if od else f"{prefix}/{m}:\n")
+              tmp_root = f"{out_dir}/depmod_tmp"
+              shutil.rmtree(tmp_root, ignore_errors=True)
+              mod_root = f"{tmp_root}/lib/modules/{krel}"
+              os.makedirs(mod_root, exist_ok=True)
+              for f in pool:
+                  shutil.copy2(f"{target_dir}/{f}", f"{mod_root}/{f}")
+              for meta in ("modules.order", "modules.builtin"):
+                  src = f"{out_dir}/{meta}"
+                  if os.path.exists(src):
+                      shutil.copy2(src, f"{mod_root}/{meta}")
+              subprocess.run(["depmod", "-b", tmp_root, krel], check=False)
+              for meta in ("modules.alias", "modules.softdep"):
+                  src = f"{mod_root}/{meta}"
+                  if os.path.exists(src):
+                      shutil.copy2(src, f"{target_dir}/{meta}")
+
+          write_depmod_meta(vb_dir, "/lib/modules", vb_set, set())
+          write_depmod_meta(vd_dir, "/vendor/lib/modules", vd_set, vb_set)
+          print(f"PASS! {len(all_mods)} modules (vendor_boot={len(vb_set)}, vendor_dlkm={len(vd_set)}), vermagic={vm_str}")
+          PYEOF
+
+          # Pack SELinux-labeled EROFS vendor_dlkm.img (same contexts & M5A cap as 6.18)
+          VD_IMG_ROOT="$OUT_DIR/vendor_dlkm_root"
+          VD_FC="$OUT_DIR/vendor_dlkm_file_contexts"
+          rm -rf "$VD_IMG_ROOT"
+          mkdir -p "$VD_IMG_ROOT/lib/modules"
+          cp -a "$DIST_DIR/modules/vendor_dlkm/." "$VD_IMG_ROOT/lib/modules/"
+          find "$VD_IMG_ROOT" -type d -exec chmod 0755 {} +
+          find "$VD_IMG_ROOT" -type f -exec chmod 0644 {} +
+          cat > "$VD_FC" <<'FCEOF'
+          /.*               u:object_r:vendor_file:s0
+          /                 u:object_r:vendor_file:s0
+          /etc(/.*)?        u:object_r:vendor_configs_file:s0
+          FCEOF
+          mkfs.erofs -zlz4hc,12 -T 0 --all-root --file-contexts="$VD_FC" "$DIST_DIR/vendor_dlkm/vendor_dlkm.img" "$VD_IMG_ROOT" \
+            || mkfs.erofs -zlz4hc -T 0 --all-root --file-contexts="$VD_FC" "$DIST_DIR/vendor_dlkm/vendor_dlkm.img" "$VD_IMG_ROOT" \
+            || mkfs.erofs -zlz4 -T 0 --all-root --file-contexts="$VD_FC" "$DIST_DIR/vendor_dlkm/vendor_dlkm.img" "$VD_IMG_ROOT"
+          python3 -c 'import sys; d=open(sys.argv[1],"rb").read(); assert b"u:object_r:vendor_file:s0" in d, "vendor_dlkm.img missing SELinux label!"' "$DIST_DIR/vendor_dlkm/vendor_dlkm.img"
+          VD_SZ=$(stat -c%s "$DIST_DIR/vendor_dlkm/vendor_dlkm.img")
+          echo "Built SELinux-labeled EROFS vendor_dlkm.img: $VD_SZ bytes (M5A cap = 7290880)"
+          [ "$VD_SZ" -le 7290880 ] || { echo "ERROR: vendor_dlkm.img exceeds M5A cap!" >&2; exit 1; }
+
+          TOTAL_KO="$(ls -1 "$DIST_DIR/modules/all"/*.ko 2>/dev/null | wc -l)"
+          VB_KO="$(ls -1 "$DIST_DIR/modules/vendor_boot"/*.ko 2>/dev/null | wc -l)"
+          VD_KO="$(ls -1 "$DIST_DIR/modules/vendor_dlkm"/*.ko 2>/dev/null | wc -l)"
+          {
+            echo "# UMS9230 (X6525/X6528/X6528B/M5A) Linux 7.3 Phase-1 Build Summary"
+            echo ""
+            echo "- **Kernel Release:** \`$KREL\`"
+            echo "- **Total .ko modules:** $TOTAL_KO (vendor_boot: $VB_KO, vendor_dlkm: $VD_KO)"
+            echo "- **Status:** Phase-1 bring-up (external display/touch/GPU/WCN/audio/camera modules not yet ported)"
+          } | tee "$DIST_DIR/build-summary.txt"
+          (cd "$DIST_DIR" && sha256sum boot/* dtb/* dtbo/* vendor_dlkm/* > SHA256SUMS.txt)
+
+      - name: Package universal AnyKernel3 flashable zip
+        env:
+          ROOT_DIR: ${{ github.workspace }}
+          KERNEL_DIR: ${{ github.workspace }}/common
+          DIST_DIR: ${{ github.workspace }}/dist
+          AK3_DIR: ${{ github.workspace }}/AnyKernel3
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          chmod +x common/scripts/pack_anykernel3_73.sh
+          common/scripts/pack_anykernel3_73.sh
+
+      - name: Print ccache stats
+        if: always()
+        run: ccache -s || true
+
+      - name: Save ccache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ccache
+          key: x6525-7.3-ccache-none-${{ github.sha }}-${{ github.run_id }}
+
+      - name: Publish build summary
+        if: always()
+        run: |
+          if [ -f dist/build-summary.txt ]; then
+            cat dist/build-summary.txt >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f dist/anykernel3/SHA256SUMS.txt ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "## AnyKernel3 Flashable Zip" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            cat dist/anykernel3/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload AnyKernel3 flashable zip
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Helix-Tweaked-UMS9230-7.3-AK3-${{ github.run_number }}
+          path: dist/anykernel3/
+          retention-days: 14
+
+      - name: Upload X6525 7.3 artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: x6525-7.3-artifacts-${{ github.run_number }}
+          path: dist/
+          retention-days: 14
+
+      - name: Publish pre-release
+        if: ${{ success() && (github.event_name == 'push' || inputs.publish_prerelease == true) }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p art
-          cp $O/.config art/config
-          cp build.log $O/System.map $O/arch/arm64/boot/Image art/
-          cp $O/arch/arm64/boot/dts/sprd/*.dtb* art/
-          find $O -name '*.ko' -exec cp -t art {} +
-          tar -czf x6525-7.3.tar.gz -C art .
-          gh release create "build-$GITHUB_RUN_NUMBER" x6525-7.3.tar.gz \
-            --target "$GITHUB_SHA" --prerelease --title "7.3 build $GITHUB_RUN_NUMBER" \
-            --notes "Untested. Do not flash."
+          gh release create "build-$GITHUB_RUN_NUMBER" \
+            dist/anykernel3/Helix-Tweaked-UMS9230-7.3-AK3.zip \
+            dist/anykernel3/SHA256SUMS.txt \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --title "7.3 Phase-1 build $GITHUB_RUN_NUMBER ($KREL)" \
+            --notes "EXPERIMENTAL Phase-1 bring-up build packed as universal AnyKernel3 zip (AVBf-stamped, 21-slot DTBO, SELinux-labeled EROFS vendor_dlkm.img). External modules (display, touch, GPU, WCN/Wi-Fi/BT/FM/GNSS, audio, camera, VPU) and several core drivers (cpufreq-v2, trusty, chargers/fuel gauge, sysdump, PulseCore, ReSukiSU, lz4kd Auto-ZRAM, built-in firmware fallback) are NOT yet enabled/ported. Do NOT daily-drive."
