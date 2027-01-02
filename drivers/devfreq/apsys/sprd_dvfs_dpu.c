@@ -16,7 +16,7 @@
 #include <linux/of_device.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
-#include "../governor.h"
+#include <linux/devfreq-governor.h>
 
 #include "sprd_dvfs_dpu.h"
 

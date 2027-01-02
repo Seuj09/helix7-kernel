@@ -14,6 +14,7 @@
 #define pr_fmt(fmt) "sprd-imsbr: " fmt
 
 #include <linux/init.h>
+#include <linux/netfilter_ipv4.h>
 #include <linux/module.h>
 #include <linux/netfilter_ipv6.h>
 #include <linux/skbuff.h>

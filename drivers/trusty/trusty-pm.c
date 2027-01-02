@@ -79,13 +79,17 @@ static int trusty_sync_boot_time(void)
 	return ret;
 }
 
-static void trusty_pm_resume(void)
+static void trusty_pm_resume(void *data)
 {
 	trusty_sync_boot_time();
 }
 
 static struct syscore_ops trusty_pm_ops = {
 	.resume = trusty_pm_resume,
+};
+
+static struct syscore trusty_pm_core = {
+	.ops = &trusty_pm_ops,
 };
 
 #ifdef TRUSTY_HAS_PSCI_VH
@@ -105,7 +109,7 @@ static int __init trusty_pm_init(void)
 	/* Fist time sync on boot up */
 	trusty_sync_boot_time();
 
-	register_syscore_ops(&trusty_pm_ops);
+	register_syscore(&trusty_pm_core);
 
 #ifdef TRUSTY_HAS_PSCI_VH
 	/* vendor hooks cannot be unregistered */
@@ -118,7 +122,7 @@ static int __init trusty_pm_init(void)
 
 static void __exit trusty_pm_exit(void)
 {
-	unregister_syscore_ops(&trusty_pm_ops);
+	unregister_syscore(&trusty_pm_core);
 }
 
 module_init(trusty_pm_init);

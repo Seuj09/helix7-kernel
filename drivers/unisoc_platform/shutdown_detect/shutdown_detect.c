@@ -110,7 +110,7 @@ static int shutdown_detect_func(void *dummy)
 				snprintf(time, 32, "%04d-%02d-%02d_%02d:%02d:%02d",
 				tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
 				tm.tm_hour, tm.tm_min, tm.tm_sec);
-				strncpy(reason, "usershutdownerror", sizeof(reason));
+				strscpy(reason, "usershutdownerror", sizeof(reason));
 				shutdown_save_log_to_partition(time, reason);
 			}
 			pr_err("shutdown_detect: shutdown or reboot? reboot\n");
@@ -124,10 +124,10 @@ static int shutdown_detect_func(void *dummy)
 		snprintf(time, 32, "%04d-%02d-%02d_%02d:%02d:%02d",
 		tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
 		if (is_shutdows) {
-			strncpy(reason, "userdebugpowerofftimeout", sizeof(reason));
+			strscpy(reason, "userdebugpowerofftimeout", sizeof(reason));
 			shutdown_save_log_to_partition(time, reason);
 		} else {
-			strncpy(reason, "userdebugreboottimeout", sizeof(reason));
+			strscpy(reason, "userdebugreboottimeout", sizeof(reason));
 			shutdown_save_log_to_partition(time, reason);
 			panic("userdebug version reboottime_out panic now\n");
 		}
@@ -218,9 +218,9 @@ static ssize_t shutdown_detect_trigger(struct file *filp, const char *ubuf,
 			tm.tm_year + 1900, tm.tm_mon + 1,
 			tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
 			if (is_shutdows)
-				strncpy(reason, "initpowerofftimeout", sizeof(reason));
+				strscpy(reason, "initpowerofftimeout", sizeof(reason));
 			else
-				strncpy(reason, "initreboottimeout", sizeof(reason));
+				strscpy(reason, "initreboottimeout", sizeof(reason));
 			shutdown_save_log_to_partition(time, reason);
 		}
 		shutdown_phase = val;
@@ -249,10 +249,10 @@ static ssize_t shutdown_detect_trigger(struct file *filp, const char *ubuf,
 				tm.tm_year + 1900, tm.tm_mon + 1,
 				tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
 				if (is_shutdows)
-					strncpy(reason, "sysframeworkpowerofftimeout",
+					strscpy(reason, "sysframeworkpowerofftimeout",
 							sizeof(reason));
 				else
-					strncpy(reason, "sysframeworkreboottimeout",
+					strscpy(reason, "sysframeworkreboottimeout",
 							sizeof(reason));
 				shutdown_save_log_to_partition(time, reason);
 			}

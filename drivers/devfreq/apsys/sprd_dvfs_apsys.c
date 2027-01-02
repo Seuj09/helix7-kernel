@@ -17,7 +17,7 @@
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
 
-#include "../governor.h"
+#include <linux/devfreq-governor.h>
 #include "sprd_dvfs_apsys.h"
 
 #define to_apsys(DEV)	container_of((DEV), struct apsys_dev, dev)

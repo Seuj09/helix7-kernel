@@ -1776,7 +1776,7 @@ static int aw32257_power_supply_init(struct aw32257_device *bq,
 
 	ret = aw32257_detect_revision(bq);
 	if (ret < 0) {
-		strncpy(revstr, "unknown", sizeof(revstr)-1);
+		strscpy(revstr, "unknown", sizeof(revstr));
 		revstr[sizeof(revstr)-1] = '\0';
 	} else {
 		sprintf(revstr, "1.%d", ret);

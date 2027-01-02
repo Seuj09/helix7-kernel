@@ -9,7 +9,7 @@
 
 #define NSEC_PER_SEC		1000000000L
 
-static void resume_kts_sync(void)
+static void resume_kts_sync(void *data)
 {
 	u64 local_t = local_clock();
 	u64 boot_t = ktime_get_boot_fast_ns();
@@ -22,6 +22,10 @@ static void resume_kts_sync(void)
 
 static struct syscore_ops kts_sync_ops = {
 	.resume = resume_kts_sync,
+};
+
+static struct syscore kts_sync_core = {
+	.ops = &kts_sync_ops,
 };
 
 static int kts_sync_show(struct seq_file *m, void *v)
@@ -47,7 +51,7 @@ static int __init kts_sync_init(void)
 		return -ENOENT;
 	}
 
-	register_syscore_ops(&kts_sync_ops);
+	register_syscore(&kts_sync_core);
 
 	pr_info("Initialized\n");
 	return 0;
@@ -56,7 +60,7 @@ static int __init kts_sync_init(void)
 static void __exit kts_sync_exit(void)
 {
 	remove_proc_entry("kts_sync", NULL);
-	unregister_syscore_ops(&kts_sync_ops);
+	unregister_syscore(&kts_sync_core);
 	pr_warn("Exited!\n");
 }
 

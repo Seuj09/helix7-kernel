@@ -465,7 +465,7 @@ static void sensor_get_prj_name(char *buf, size_t len)
 	temp_name = strstr(cmd_line, "prj_name=");
 	if (temp_name != NULL) {
 		temp_name += strlen("prj_name=");
-		strncpy(buf, temp_name, len - 1);
+		strscpy(buf, temp_name, len);
 	} else {
 		pr_err("%s: fail to get temp_name\n", __func__);
 		return;
@@ -475,7 +475,7 @@ static void sensor_get_prj_name(char *buf, size_t len)
 		modem_id = strstr(cmd_line, "rfboard.id=");
 		if (modem_id) {
 			modem_id += strlen("rfboard.id=");
-			strncpy(buf + len -1, modem_id, 1);
+			buf[len - 1] = modem_id[0];
 		} else {
 			return;
 		}

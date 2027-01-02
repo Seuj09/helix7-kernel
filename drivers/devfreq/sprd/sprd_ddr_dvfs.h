@@ -9,7 +9,7 @@
 #define __SPRD_DVFS_DRV_H__
 
 #include <linux/platform_device.h>
-#include "../governor.h"
+#include <linux/devfreq-governor.h>
 
 struct dvfs_hw_callback {
 	int (*hw_dvfs_vote)(const char *name);

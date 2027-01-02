@@ -93,6 +93,7 @@ jobs:
           KBUILD_BUILD_HOST: Tweaked
         run: |
           cd "$GITHUB_WORKSPACE/common"
+          set -o pipefail   # otherwise "| tee" hides build failures
           MAKE_ARGS=(
             "O=$O"
             "ARCH=arm64"
