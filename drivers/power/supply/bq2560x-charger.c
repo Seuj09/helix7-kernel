@@ -2190,7 +2190,7 @@ static int bq2560x_charger_suspend(struct device *dev)
 	} else {
 		now = ktime_get_boottime();
 		add = ktime_set(BQ2560X_OTG_ALARM_TIMER_S, 0);
-		alarm_start(&info->otg_timer, ktime_add(now, add));
+		alarm_start_timer(&info->otg_timer, ktime_add(now, add), false);
 		pr_info("bq2560x_charger set alarm, triggered at [%lld]ms\n",
 			ktime_to_ms(ktime_add(now, add)));
 	}

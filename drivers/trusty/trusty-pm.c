@@ -27,7 +27,10 @@
 #include <asm/arch_timer.h>
 
 #include "trusty.h"
+#if __has_include(<trace/hooks/psci.h>)
 #include <trace/hooks/psci.h>
+#define TRUSTY_HAS_PSCI_VH 1
+#endif
 
 #ifdef pr_fmt
 #undef pr_fmt
@@ -85,6 +88,7 @@ static struct syscore_ops trusty_pm_ops = {
 	.resume = trusty_pm_resume,
 };
 
+#ifdef TRUSTY_HAS_PSCI_VH
 static void trusty_resident_on_cpu(void *data, int cpu, bool *resident)
 {
 	*resident = !trusty_fast_call32(NULL, SMC_FC_CPU_CAN_DOWN, cpu, 0, 0);
@@ -94,6 +98,7 @@ static void trusty_check_cpu_suspend(void *data, u32 state, bool *deny)
 {
 	trusty_resident_on_cpu(NULL, smp_processor_id(), deny);
 }
+#endif
 
 static int __init trusty_pm_init(void)
 {
@@ -102,9 +107,11 @@ static int __init trusty_pm_init(void)
 
 	register_syscore_ops(&trusty_pm_ops);
 
+#ifdef TRUSTY_HAS_PSCI_VH
 	/* vendor hooks cannot be unregistered */
 	register_trace_android_rvh_psci_tos_resident_on(trusty_resident_on_cpu, NULL);
 	register_trace_android_rvh_psci_cpu_suspend(trusty_check_cpu_suspend, NULL);
+#endif
 
 	return 0;
 }

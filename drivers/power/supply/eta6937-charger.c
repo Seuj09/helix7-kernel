@@ -1328,7 +1328,7 @@ static int eta6937_charger_alarm_prepare(struct device *dev)
 
 	now = ktime_get_boottime();
 	add = ktime_set(ETA6937_WDG_TIMER_S, 0);
-	alarm_start(&info->wdg_timer, ktime_add(now, add));
+	alarm_start_timer(&info->wdg_timer, ktime_add(now, add), false);
 	pr_info("eta6937_charger set alarm, triggered at [%lld]ms\n",
 		ktime_to_ms(ktime_add(now, add)));
 	return 0;

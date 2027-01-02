@@ -1296,3 +1296,4 @@ EXPORT_SYMBOL_GPL(sc27xx_fgu_info_register);
 #endif
 
 MODULE_LICENSE("GPL v2");
+MODULE_IMPORT_NS("IIO_CONSUMER");

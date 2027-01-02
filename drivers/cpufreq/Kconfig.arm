@@ -273,3 +273,19 @@ config ARM_PXA2xx_CPUFREQ
 	  This add the CPUFreq driver support for Intel PXA2xx SOCs.
 
 	  If in doubt, say N.
+
+config ARM_SPRD_SW_CPUFREQ
+	tristate "Software cpufreq driver"
+	depends on ARCH_SPRD && CPU_FREQ && ARM
+	select PM_OPP
+	help
+	  This adds software cpufreq driver support for Spreadtrum SoCs.
+
+config ARM_SPRD_CPUFREQ_V2
+	tristate "Sprd apcpu hardware dvfs driver"
+	depends on ARCH_SPRD && CPU_FREQ && SPRD_SIP_FW
+	select PM_OPP
+	help
+	  This driver enables hardware to adjust the voltage and frequency
+	  automatically for DSU cluster and cores in sprd platforms that
+	  support hardware dvfs.
