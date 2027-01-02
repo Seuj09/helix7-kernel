@@ -124,6 +124,15 @@ jobs:
         if: failure()
         run: grep -nE 'error:|undefined!|undefined symbol|No rule' "$GITHUB_WORKSPACE/build.log" | head -60 || true
 
+      - name: Annotate errors (readable through the API)
+        if: failure()
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          [ -f build.log ] || exit 0
+          msg=$(grep -E 'error:|ERROR:|undefined|No rule|\*\*\* ' build.log | sed 's|.*/common/||' | sort -u | head -60 | cut -c1-200)
+          msg=${msg//'%'/%25}; msg=${msg//$'\n'/%0A}
+          echo "::error title=build errors::${msg:-no error lines in build.log}"
+
       - name: Stage artifacts, DTB/DTBO images, module partitions & EROFS vendor_dlkm.img
         env:
           ROOT_DIR: ${{ github.workspace }}
